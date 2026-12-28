@@ -1,18 +1,9 @@
 import { lookupBarcode } from './barcodes.mjs';
+import {sha256,equal,token,accounts,publicAccount,credentialVersion,sessionFor} from './auth.mjs';
 import { AppError, identifier, validate, MAX_ACTIVE_RECORDS } from './domain.mjs';
 
-const enc = new TextEncoder();
 const SESSION_SECONDS = 14 * 24 * 3600;
-export async function sha256(value) {
-  return [...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(value)))].map(x=>x.toString(16).padStart(2,'0')).join('');
-}
-function equal(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
-  let result = 0;
-  for (let i=0;i<a.length;i++) result |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return result === 0;
-}
-function token() { return [...crypto.getRandomValues(new Uint8Array(32))].map(x=>x.toString(16).padStart(2,'0')).join(''); }
+export {sha256} from './auth.mjs';
 function json(data, status = 200, headers = {}) { return new Response(JSON.stringify(data), { status, headers: { 'Content-Type':'application/json; charset=utf-8', ...headers } }); }
 function secure(response) {
   const result = new Response(response.body, response);
@@ -30,15 +21,6 @@ function isLocal(request, env) {
 function cookieName(request, env) { return isLocal(request,env) ? 'despensa_local' : '__Host-despensa'; }
 function cookie(request, env, value, maxAge = SESSION_SECONDS) {
   return `${cookieName(request,env)}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${isLocal(request,env) ? '' : '; Secure'}`;
-}
-async function credentialVersion(env) { return sha256(`${env.AUTH_USERNAME}:${env.AUTH_PASSWORD_SHA256}`); }
-async function session(request, env) {
-  const match = (request.headers.get('Cookie') || '').split(';').map(x=>x.trim()).find(x=>x.startsWith(`${cookieName(request,env)}=`));
-  const raw = match?.slice(match.indexOf('=')+1);
-  if (!raw || !/^[a-f0-9]{64}$/.test(raw)) return null;
-  const hash = await sha256(raw);
-  const row = await env.DB.prepare('SELECT * FROM sessions WHERE token_hash=? AND expires_at>?').bind(hash, Math.floor(Date.now()/1000)).first();
-  return row && equal(row.credential_version, await credentialVersion(env)) ? hash : null;
 }
 async function readBody(request) {
   if (!(request.headers.get('Content-Type') || '').toLowerCase().startsWith('application/json')) throw new AppError(415,'Se requiere JSON.');
@@ -72,15 +54,21 @@ async function login(request, env) {
   const attempts=await env.DB.prepare(`INSERT INTO login_attempts(key,window,count) VALUES(?,?,1)
     ON CONFLICT(key) DO UPDATE SET count=CASE WHEN window=excluded.window THEN count+1 ELSE 1 END,window=excluded.window RETURNING count`).bind(key,window).first();
   if(attempts.count>15) return json({error:'Demasiados intentos. Volvé a probar en 15 minutos.'},429,{'Retry-After':'900'});
-  const digest=await sha256(password);
-  if (!equal(await sha256(username),await sha256(env.AUTH_USERNAME)) || !equal(digest,env.AUTH_PASSWORD_SHA256)) throw new AppError(401,'Usuario o contraseña incorrectos.');
+  const digest=await sha256(password),name=await sha256(username.trim().toLowerCase());
+  let account=null;
+  for(const candidate of accounts(env)){
+    const nameMatches=equal(name,await sha256(candidate.username.toLowerCase()));
+    const passwordMatches=equal(digest,candidate.password_hash);
+    if(nameMatches&&passwordMatches)account=candidate;
+  }
+  if(!account)throw new AppError(401,'Usuario o contraseña incorrectos.');
   const raw=token();
   await env.DB.batch([
     env.DB.prepare('DELETE FROM sessions WHERE expires_at<=?').bind(Math.floor(Date.now()/1000)),
     env.DB.prepare('DELETE FROM login_attempts WHERE window<?').bind(window-1),
-    env.DB.prepare('INSERT INTO sessions(token_hash,credential_version,expires_at) VALUES(?,?,?)').bind(await sha256(raw),await credentialVersion(env),Math.floor(Date.now()/1000)+SESSION_SECONDS)
+    env.DB.prepare('INSERT INTO sessions(token_hash,credential_version,expires_at,account_key) VALUES(?,?,?,?)').bind(await sha256(raw),await credentialVersion(account),Math.floor(Date.now()/1000)+SESSION_SECONDS,account.id)
   ]);
-  return json({ok:true},200,{'Set-Cookie':cookie(request,env,raw)});
+  return json({ok:true,...publicAccount(account)},200,{'Set-Cookie':cookie(request,env,raw)});
 }
 function unpack(row) { return {id:row.id,kind:row.kind,version:row.version,...JSON.parse(row.data)}; }
 function pageNumber(params, name, fallback=0) {
@@ -173,21 +161,23 @@ async function api(request,env,path) {
   if (!env.DB || !env.AUTH_USERNAME || !/^[a-f0-9]{64}$/.test(env.AUTH_PASSWORD_SHA256||'')) throw new AppError(503,'La despensa todavía no está configurada.');
   if(request.method!=='GET') requireSameOrigin(request);
   if(path==='/api/login' && request.method==='POST') return login(request,env);
-  const currentSession=await session(request,env);
+  const currentSession=await sessionFor(request,env,cookieName(request,env));
   if(!currentSession) throw new AppError(401,'Iniciá sesión para entrar a tu despensa.');
-  if(path==='/api/barcode/lookup'&&request.method==='POST') {
-    const body=await readBody(request);
-    return json(await lookupBarcode(env.DB,body.barcode));
-  }
-  if(path==='/api/session'&&request.method==='GET') return json({username:env.AUTH_USERNAME});
-  if(path==='/api/logout'&&request.method==='POST') {
-    await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(currentSession).run();
+  const expected=request.headers.get('X-Despensa-Account');
+  if(expected&&expected!==currentSession.account.id)throw new AppError(401,'La cuenta cambió en otra pestaña. Volvé a entrar.');
+  if(path==='/api/session'&&request.method==='GET')return json(publicAccount(currentSession.account));
+  if(path==='/api/logout'&&request.method==='POST'){
+    await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(currentSession.hash).run();
     return json({ok:true},200,{'Set-Cookie':cookie(request,env,'',0)});
   }
-  if(path==='/api/logout-all'&&request.method==='POST') {
-    await env.DB.prepare('DELETE FROM sessions').run();
+  if(path==='/api/logout-all'&&request.method==='POST'){
+    await env.DB.prepare('DELETE FROM sessions WHERE account_key=?').bind(currentSession.account.id).run();
     return json({ok:true},200,{'Set-Cookie':cookie(request,env,'',0)});
   }
+  if(currentSession.account.id==='second'&&!expected)throw new AppError(401,'Actualizá la página para usar esta cuenta sin mezclar datos de otra sesión.');
+  // Inventory binding comes exclusively from the authenticated server-side account.
+  env={...env,DB:currentSession.account.DB};
+  if(path==='/api/barcode/lookup'&&request.method==='POST')return json(await lookupBarcode(env.DB,(await readBody(request)).barcode));
   if(path==='/api/state'&&request.method==='GET') return json(await snapshot(env,params));
   if(path==='/api/export'&&request.method==='GET') {
     const data=await snapshot(env,params);

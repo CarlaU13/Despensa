@@ -20,20 +20,20 @@
     <span class="story-footer">Nuestra casa, nuestra despensa.</span>
   </div>
   <div class="login-panel"><form id="login-form" class="login-form">
-    <span class="eyebrow">BIENVENIDOS A CASA</span><h2>Entrá a tu despensa</h2><p class="muted">Usá el acceso compartido de tu familia.</p>
+    <span class="eyebrow">BIENVENIDOS A CASA</span><h2>Entrá a tu despensa</h2><p class="muted">Usá el acceso de tu despensa. Cada cuenta tiene sus propios datos.</p>
     <label>Usuario<input name="username" autocomplete="username" required maxlength="100" placeholder="Tu usuario familiar"></label>
     <label>Contraseña<div class="password-field"><input name="password" type="password" autocomplete="current-password" required maxlength="256"><button type="button" id="show-password" class="text-button">Mostrar</button></div></label>
     <p id="login-error" class="form-error" role="alert" hidden></p>
     <button class="button primary wide" type="submit">Entrar a la despensa <span aria-hidden="true">↗</span></button>
-    <p class="login-note"><span aria-hidden="true">⌂</span> Un mismo acceso. Todo compartido con tu familia.</p>
+    <p class="login-note"><span aria-hidden="true">⌂</span> Compartí tu usuario solo con quienes usen tu misma despensa.</p>
   </form></div>
 </section>
 <div id="app" class="app-shell" hidden>
   <aside class="sidebar">
     <a class="brand" href="/"><img src="/icon.svg" width="42" height="42" alt=""><span>despensa<span class="brand-small">EN CASA</span></span></a>
-    <div class="house-label"><span class="house-dot"></span> Nuestra casa <span class="private-label">Privada</span></div>
+    <div class="house-label"><span class="house-dot"></span> <span id="house-name">Nuestra casa</span> <span class="private-label">Privada</span></div>
     <nav id="navigation" aria-label="Navegación principal"></nav>
-    <div class="sidebar-bottom"><p>Menos desperdicio.<br>Más de lo que importa.</p><button class="account-button" data-action="account"><span class="avatar">F</span><span>Cuenta familiar<small>Todos en la misma casa</small></span><span aria-hidden="true">⋯</span></button></div>
+    <div class="sidebar-bottom"><p>Menos desperdicio.<br>Más de lo que importa.</p><button class="account-button" data-action="account"><span class="avatar">F</span><span><span id="account-username">Cuenta familiar</span><small id="account-description">Tu despensa privada</small></span><span aria-hidden="true">⋯</span></button></div>
   </aside>
   <div class="app-content">
     <header class="topbar"><span id="breadcrumb">Nuestra casa / Resumen</span><div class="topbar-right"><span id="sync-status" role="status">Conectado</span><button class="icon-button" data-action="refresh" aria-label="Actualizar datos">↻</button><button class="avatar small avatar-button" data-action="account" aria-label="Abrir cuenta familiar">F</button></div></header>

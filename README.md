@@ -1,6 +1,6 @@
 # Despensa · En casa
 
-Aplicación privada para una despensa familiar, adaptable a celulares y computadoras. Todos usan el mismo usuario y contraseña y comparten los datos guardados en el servidor.
+Aplicación privada para una despensa familiar, adaptable a celulares y computadoras. Quienes usan el mismo usuario comparten los datos guardados en el servidor. Las dos cuentas tienen inventarios, listas, lugares e historial independientes.
 
 ## Qué incluye
 
@@ -56,7 +56,7 @@ El acceso a GitHub y el acceso al alojamiento son independientes. El código pú
 
 ## Acceso y seguridad
 
-- Una única cuenta familiar, sin registro público ni usuarios invitados.
+- Dos cuentas familiares independientes, sin registro público. Cada cuenta puede compartirse dentro de su familia y tiene su propia base de inventario.
 - Contraseña inicial aleatoria de 256 bits. **No reemplazar por una contraseña humana**: el almacenamiento mediante SHA-256 presupone esta entropía. Para contraseñas elegidas manualmente se necesitaría un esquema de derivación de contraseñas diferente.
 - El hash de la contraseña y el usuario se configuran como secretos del Worker. La contraseña no se envía en comandos de terminal ni se imprime en los logs.
 - Sesiones opacas aleatorias, guardadas como hashes en la base. Cookie `__Host-`, Secure, HttpOnly y SameSite=Strict; expiran a los 14 días.
@@ -128,3 +128,11 @@ Datos externos: [Open Food Facts](https://world.openfoodfacts.org), [Open Beauty
 Lector: @zxing/library (Apache-2.0); se incluye su archivo de licencia. No se utilizan imágenes del proveedor.
 
 La lectura en vivo usa primero BarcodeDetector cuando el navegador ofrece los formatos necesarios y mantiene ZXing local como alternativa. Se solicita cámara trasera en alta resolución y enfoque continuo solo cuando está disponible. La alternativa prueba ambas orientaciones, valida el código antes de detenerse y avisa si tarda en reconocerlo. Cerrar u ocultar la pestaña detiene cámara y bucle de lectura.
+
+## Segunda despensa independiente
+
+Preparación local: node scripts/setup-second.mjs NOMBRE_DE_USUARIO. La contraseña aleatoria se guarda en .local/ACCESO-SEGUNDA-DESPENSA.txt y sus secretos se agregan a .dev.vars sin modificar el primer acceso. Luego npm run deploy configura DB_SECOND y aplica las migraciones en cada base.
+
+DB conserva el inventario original y las sesiones de ambas cuentas. DB_SECOND guarda exclusivamente el inventario de la segunda cuenta. La migración 0004 únicamente vincula cada sesión a una cuenta; las sesiones anteriores pertenecen a la principal. La API selecciona la base desde la sesión, ignora parámetros de selección enviados por el cliente y cierra todas las sesiones solo de la cuenta correspondiente. Los códigos de barras y el límite de 50.000 registros son independientes por despensa; las cuotas de Cloudflare siguen siendo las de la cuenta de alojamiento.
+
+Al cambiar de cuenta se vacían datos, filtros y cursores del navegador. Se notifican los cambios a otras pestañas y cada solicitud indica la cuenta esperada para impedir mezclar respuestas si cambia la cookie durante la sincronización. No se añadió cambio por contraseña elegida. La rotación del acceso principal conserva los secretos de la segunda cuenta.

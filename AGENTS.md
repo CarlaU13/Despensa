@@ -2,7 +2,7 @@
 
 Este repositorio corresponde únicamente a CarlaU13/Despensa. Trabajá en el checkout de Despensa; nunca escribas en otros proyectos ni uses repositorios ajenos.
 
-La aplicación usa una única cuenta compartida, interfaz en español y datos familiares en el servidor. No reemplaces el acceso por cuentas individuales sin que lo pida la persona usuaria.
+La aplicación tiene dos cuentas familiares independientes, cada una compartible dentro de su familia. DB conserva el inventario original y las sesiones; DB_SECOND contiene exclusivamente el inventario de la segunda cuenta. La base se elige en el servidor desde la sesión autenticada, nunca desde parámetros del cliente. Ambas contraseñas son aleatorias de alta entropía: no hay cambio por contraseña elegida.
 
 No confirmes despliegues sin evidencia. La cuenta de alojamiento debe pertenecer a la persona usuaria. No subas secretos, credenciales, bases locales ni copias de datos familiares a Git.
 

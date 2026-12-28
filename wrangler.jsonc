@@ -16,9 +16,16 @@
       "database_name": "despensa-familiar",
       "database_id": "9cc631d5-0a5d-4b11-8532-dbbbc2a3e0f6",
       "migrations_dir": "migrations"
+    },
+    {
+      "binding": "DB_SECOND",
+      "database_name": "despensa-secundaria",
+      "database_id": "5abf7e1f-d553-4fef-92f3-7cbc00c478bd",
+      "migrations_dir": "migrations"
     }
   ],
   "observability": {
     "enabled": false
-  }
+  },
+  "account_id": "a6b2da579395d8b191809c7a6dbd4fa0"
 }

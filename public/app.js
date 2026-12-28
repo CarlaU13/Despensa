@@ -25,6 +25,11 @@ const sections = {
 };
 let state={records:[],history:[]}, current='home', search='', location='', categoryFilter='', onlyAlerts=false, showEmpty=false, username='', busy=false;
 let dialogState=null, toastTimer=null, requestSequence=0, renderedToday=localToday();
+let account=null,authEpoch=0;
+const authChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('despensa-auth'):null;
+function announceAccountChange(){authChannel?.postMessage({type:'changed'});}
+function applyAccount(info){account=info;username=info.username;$('#house-name').textContent=info.pantry_name;$('#account-username').textContent=info.username;$('#account-description').textContent=info.pantry_name;}
+authChannel?.addEventListener('message',event=>{if(event.data?.type==='changed'){showLogin();notify('La sesión cambió en otra pestaña. Iniciá sesión para continuar.');}});
 let recordMap=new Map(),syncCursor=null,refreshPromise=null;
 let indexes=groupRecords([]),stockCache=[],catalogCache=[];
 const pagePositions=new Map(),lotLimits=new Map();
@@ -55,16 +60,27 @@ const productName = id => find(id)?.name || 'Producto';
 const unitName = product => product?.unit || 'unidad';
 const tag = alert => '<span class="badge '+(['expired','attention'].includes(alert.type)?'red':'amber')+'">'+escape(alert.label)+'</span>';
 function notify(message,error=false){const toast=$('#toast');toast.textContent=message;toast.classList.toggle('error',error);toast.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.hidden=true,5500);}
-function showLogin(){username='';requestSequence++;state={records:[],history:[]};recordMap=new Map();syncCursor=null;reindex();$('#app').hidden=true;$('#login').hidden=false;$('#loading').hidden=true;$('#login-form').elements.password.value='';if($('#editor').open)$('#editor').close();closeBarcode();}
+function showLogin(){
+ username='';account=null;authEpoch++;requestSequence++;refreshPromise=null;
+ state={records:[],history:[]};recordMap=new Map();syncCursor=null;reindex();
+ search='';location='';categoryFilter='';onlyAlerts=false;showEmpty=false;current='home';pagePositions.clear();lotLimits.clear();
+ $('#page').replaceChildren();$('#house-name').textContent='Nuestra casa';$('#account-username').textContent='Cuenta familiar';$('#account-description').textContent='Tu despensa privada';
+ $('#app').hidden=true;$('#login').hidden=false;$('#loading').hidden=true;$('#login-form').elements.password.value='';
+ if($('#editor').open)$('#editor').close();$('#dialog-content').replaceChildren();dialogState=null;
+ closeBarcode();$('#barcode-result').replaceChildren();
+}
 async function api(path,method='GET',body){
- const response=await fetch(path,{method,credentials:'same-origin',headers:method==='GET'?{}:{'Content-Type':'application/json','X-Despensa':'1'},...(body!==undefined?{body:JSON.stringify(body)}:{})});
+ const epoch=authEpoch;
+ const headers={...(account&&path!=='/api/login'&&path!=='/api/session'?{'X-Despensa-Account':account.id}:{}),...(method==='GET'?{}:{'Content-Type':'application/json','X-Despensa':'1'})};
+ const response=await fetch(path,{method,credentials:'same-origin',headers,...(body!==undefined?{body:JSON.stringify(body)}:{})});
  const data=await response.json().catch(()=>({error:'La respuesta del servidor no es válida.'}));
+ if(epoch!==authEpoch)throw new Error('La sesión cambió. Volvé a entrar.');
  if(!response.ok){if(response.status===401&&path!=='/api/login')showLogin();const error=new Error(data.error||'No pudimos completar la operación.');error.status=response.status;throw error;}return data;
 }
 async function refresh(silent=false){
  if(refreshPromise)return refreshPromise;
  const sequence=++requestSequence;
- refreshPromise=(async()=>{
+ const pending=(async()=>{
  try{
  const data=await syncRecords(api,recordMap,syncCursor,(loaded,total)=>{
    if(sequence!==requestSequence)return;
@@ -77,9 +93,10 @@ async function refresh(silent=false){
  recordMap=data.map;syncCursor=data.cursor;
  state={records:[...recordMap.values()],history:data.history||state.history,server_time:data.server_time};
  reindex();$('#sync-status').textContent='Actualizado';render();if(!silent)notify('La despensa está actualizada.');
- }catch(error){$('#sync-status').textContent='Sin actualizar';if(!silent)notify(error.message,true);throw error;}
+ }catch(error){if(sequence!==requestSequence)throw error;$('#sync-status').textContent='Sin actualizar';if(!silent)notify(error.message,true);throw error;}
  })();
- try{return await refreshPromise;}finally{refreshPromise=null;}
+ refreshPromise=pending;
+ try{return await pending;}finally{if(refreshPromise===pending)refreshPromise=null;}
 }
 function navigation(){
  $('#navigation').innerHTML=Object.entries(sections).map(([key,values])=>'<button class="nav-item '+(key===current?'active':'')+'" data-page="'+key+'"'+(key===current?' aria-current="page"':'')+'>'+icon(key)+'<span>'+values[0]+'</span>'+(key==='shopping'&&records('shopping').filter(i=>!i.purchased).length?'<span class="nav-count">'+records('shopping').filter(i=>!i.purchased).length+'</span>':'')+'</button>').join('');
@@ -88,7 +105,7 @@ function render(){
  renderedToday=localToday();
  const openProducts=new Set([...document.querySelectorAll('details.product-card[open]')].map(d=>d.dataset.product));
  navigation();
- $('#breadcrumb').textContent='Nuestra casa / '+sections[current][0];
+ $('#breadcrumb').textContent=(account?.pantry_name||'Nuestra casa')+' / '+sections[current][0];
  $('#page-title').textContent=sections[current][1];
  $('#page-description').textContent=sections[current][2];
  $('#page-eyebrow').textContent=current==='home'?'TU CASA, EN ORDEN':'DESPENSA FAMILIAR';
@@ -179,7 +196,7 @@ function openDialog(mode,item={},extra={}){
  if(busy)return;
  dialogState={mode,item:{...item},...extra};
  const titles={location:'Lugar de guardado',product:'Producto',lot:item.id?'Editar compra / lote':'Registrar una compra',shopping:'En la lista de compras',consume:'Registrar consumo',move:'Mover de lugar',receive:'Comprado, a la despensa',account:'La cuenta familiar'};
- const hints={location:'Poné el nombre que usan en casa.',product:'La categoría describe qué es; el lugar indica dónde lo guardás. Solo el nombre es obligatorio.',lot:'Cantidad inicial: 1. Todos los detalles adicionales son opcionales.',shopping:'Podés elegir un producto o escribir algo nuevo.',consume:'Se descontará únicamente de este lote.',move:'Mové todo el lote o solo una parte.',receive:'Confirmá los datos para ingresarlo al inventario.',account:'Un acceso compartido por toda la familia.'};
+ const hints={location:'Poné el nombre que usan en casa.',product:'La categoría describe qué es; el lugar indica dónde lo guardás. Solo el nombre es obligatorio.',lot:'Cantidad inicial: 1. Todos los detalles adicionales son opcionales.',shopping:'Podés elegir un producto o escribir algo nuevo.',consume:'Se descontará únicamente de este lote.',move:'Mové todo el lote o solo una parte.',receive:'Confirmá los datos para ingresarlo al inventario.',account:'Cada cuenta tiene su propia despensa privada.'};
  let body='';
  if(mode==='location')body='<div class="form-grid">'+input('name','Nombre',item.name,'text','required maxlength="100" placeholder="Ej.: Heladera 1"')+'<div></div>'+notes(item.notes)+'</div>';
  if(mode==='product')body='<div class="form-grid">'+input('name','Nombre',item.name,'text','required maxlength="140" placeholder="Ej.: Leche"')+input('category','Categoría (opcional)',item.category,'text','maxlength="80" list="category-suggestions" placeholder="Ej.: Limpieza, Alimentos o Lácteos"')+'<datalist id="category-suggestions">'+[...new Set([...CATEGORY_SUGGESTIONS,...records('product').map(p=>p.category).filter(Boolean)])].map(c=>'<option value="'+escape(c)+'"></option>').join('')+'</datalist>'+'<label>Unidad<select name="unit">'+unitOptions(item.unit)+'</select><span class="field-help">Cada compra se mide en esta unidad.</span></label>'+input('minimum','Avisar con este stock o menos (opcional)',item.minimum,'number','min="0" max="1000000000" step="0.001"')+input('brand','Marca (opcional)',item.brand,'text','maxlength="100"')+input('presentation','Presentación (opcional)',item.presentation,'text','maxlength="100" placeholder="Ej.: botella de 500 ml"')+'<div class="full">'+input('barcode','Código de barras (opcional)',item.barcode,'text','inputmode="numeric" maxlength="30" autocomplete="off"')+'<button type="button" class="text-button" data-action="barcode">▥ Escanear o buscar código</button><input type="hidden" name="barcode_source" value="'+escape(item.barcode_source)+'">'+barcodeCredit(item)+'</div>'+notes(item.notes)+'</div>';
@@ -191,7 +208,7 @@ function openDialog(mode,item={},extra={}){
  if(mode==='shopping')body='<div class="form-grid"><label class="full">Producto del catálogo (opcional)<select name="product_id">'+options(catalogCache,item.product_id,'Escribir un artículo nuevo')+'</select></label>'+input('name','Qué hace falta',item.name,'text','required maxlength="140" placeholder="Ej.: Tomates"')+input('quantity','Cantidad',item.quantity??1,'number','required min="0.001" max="1000000000" step="0.001"')+'<label>Unidad<select name="unit">'+unitOptions(item.unit)+'</select></label><div></div>'+notes(item.notes)+'</div>';
  if(mode==='consume')body='<div class="dialog-info">'+escape(productName(item.product_id))+' · '+escape(locationName(item.location_id))+'<br>Disponible: '+num(item.quantity)+' '+escape(unitName(find(item.product_id)))+'</div>'+input('amount','Cantidad consumida',Math.min(1,item.quantity),'number','required min="0.001" max="'+item.quantity+'" step="0.001"');
  if(mode==='move')body='<div class="dialog-info">'+escape(productName(item.product_id))+'<br>Desde '+escape(locationName(item.location_id))+' · '+num(item.quantity)+' '+escape(unitName(find(item.product_id)))+'</div><div class="form-grid">'+input('amount','Cantidad a mover',item.quantity,'number','required min="0.001" max="'+item.quantity+'" step="0.001"')+'<label>Nuevo lugar<select name="location_id">'+options(records('location').filter(l=>l.id!==item.location_id),'','Sin lugar asignado')+'</select></label></div>';
- if(mode==='account')body='<div class="dialog-info">Usuario: <strong>'+escape(username)+'</strong><br>Todos ven y modifican la misma despensa. Si necesitás retirar el acceso de un dispositivo, cerrá todas las sesiones.</div><div class="actions"><button class="button" type="button" data-action="export">Descargar mis datos</button><button class="button" type="button" data-action="logout">Salir de este dispositivo</button><button class="button danger" type="button" data-action="logout-all">Cerrar todas las sesiones</button></div>';
+ if(mode==='account')body='<div class="dialog-info">Usuario: <strong>'+escape(username)+'</strong><br>Quienes usen este usuario comparten esta despensa. Las otras cuentas tienen datos separados.</div><div class="actions"><button class="button" type="button" data-action="export">Descargar mis datos</button><button class="button" type="button" data-action="logout">Salir de este dispositivo</button><button class="button danger" type="button" data-action="logout-all">Cerrar las sesiones de esta cuenta</button></div>';
  $('#dialog-content').innerHTML='<div class="dialog-header"><div><h2 id="dialog-title">'+escape(titles[mode])+'</h2><p class="muted">'+escape(hints[mode])+'</p></div><button type="button" class="icon-button" data-action="close-dialog" aria-label="Cerrar">×</button></div>'+(mode==='account'?body:'<form id="editor-form">'+body+footer(!!item.id&&!['receive','consume','move'].includes(mode),mode==='receive'?'Guardar en despensa':mode==='consume'?'Descontar':mode==='move'?'Mover':'Guardar')+'</form>');
  if(!$('#editor').open)$('#editor').showModal();
  $('#editor-form')?.addEventListener('submit',saveForm);
@@ -365,11 +382,11 @@ async function perform(action,id,button){
  if(!confirm('¿Eliminar este registro? Podrás intentar deshacerlo desde el historial.'))return;
  const record=dialogState.item;await api('/api/'+record.kind+'/'+record.id,'DELETE',{version:record.version});$('#editor').close();await refresh(true);notify('Registro eliminado.');return;
  }
- if(action==='logout-all'&&!confirm('¿Cerrar las sesiones de todos los dispositivos de la familia?'))return;
+ if(action==='logout-all'&&!confirm('¿Cerrar las sesiones de todos los dispositivos de esta cuenta?'))return;
  busy=true;if(button)button.disabled=true;
  try{
  if(action==='refresh')await refresh();
- if(action==='logout'||action==='logout-all'){await api(action==='logout'?'/api/logout':'/api/logout-all','POST',{});showLogin();notify('Sesión cerrada.');}
+ if(action==='logout'||action==='logout-all'){await api(action==='logout'?'/api/logout':'/api/logout-all','POST',{});showLogin();announceAccountChange();notify('Sesión cerrada.');}
  if(action==='undo'){await api('/api/undo/'+id,'POST',{});await refresh(true);notify('Cambio deshecho.');}
  if(action==='reopen-shopping'&&item){await api('/api/shopping/'+id,'PUT',{version:item.version,data:{...item,purchased:false}});await refresh(true);notify('Vuelve a estar pendiente. El inventario no cambió.');}
  if(action==='add-product-shopping'&&item){
@@ -421,14 +438,16 @@ $('#editor').addEventListener('cancel',event=>{if(busy)event.preventDefault();})
 $('#show-password').addEventListener('click',()=>{const input=$('#login-form').elements.password;input.type=input.type==='password'?'text':'password';$('#show-password').textContent=input.type==='password'?'Mostrar':'Ocultar';});
 $('#login-form').addEventListener('submit',async event=>{
  event.preventDefault();if(busy)return;busy=true;const form=event.target,button=form.querySelector('[type=submit]');button.disabled=true;$('#login-error').hidden=true;
- try{const credentials=Object.fromEntries(new FormData(form));await api('/api/login','POST',credentials);username=credentials.username;form.elements.password.value='';await refresh(true);$('#login').hidden=true;$('#app').hidden=false;window.scrollTo(0,0);}
+ try{const credentials=Object.fromEntries(new FormData(form));const info=await api('/api/login','POST',credentials);showLogin();applyAccount(info);announceAccountChange();form.elements.password.value='';await refresh(true);$('#login').hidden=true;$('#app').hidden=false;window.scrollTo(0,0);}
  catch(error){$('#login-error').textContent=error.message;$('#login-error').hidden=false;}
  finally{busy=false;button.disabled=false;}
 });
 async function start(){
- try{const user=await api('/api/session');username=user.username;await refresh(true);$('#login').hidden=true;$('#app').hidden=false;window.scrollTo(0,0);$('#loading').hidden=true;}
+ try{const user=await api('/api/session');applyAccount(user);await refresh(true);$('#login').hidden=true;$('#app').hidden=false;window.scrollTo(0,0);$('#loading').hidden=true;}
  catch(error){showLogin();if(error.status!==401){$('#login-error').textContent=error.message;$('#login-error').hidden=false;}}
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&username&&!$('#editor').open&&!busy)refresh(true).catch(()=>{});});
 setInterval(()=>{if(!document.hidden&&username&&!$('#editor').open&&!busy)refresh(true).catch(()=>{});},60000);
 start();
+
+window.addEventListener('pageshow',event=>{if(event.persisted){showLogin();start();}});
